@@ -1,0 +1,28 @@
+{
+  "name": "paperwork",
+  "version": "3.0.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs node_modules fonts art out"
+  },
+  "devDependencies": {
+    "@fontsource-variable/schibsted-grotesk": "6.0.0",
+    "@fontsource/anton": "6.0.0",
+    "@jsquash/jpeg": "1.6.0",
+    "@jsquash/png": "3.1.1",
+    "@jsquash/webp": "1.5.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/ind": "1.0.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "gifenc": "1.0.3",
+    "libheif-js": "1.23.7",
+    "mupdf": "1.28.6",
+    "omggif": "1.0.10",
+    "onnxruntime-web": "1.31.1",
+    "tesseract.js-core": "6.1.2",
+    "wasm-feature-detect": "1.10.1"
+  }
+}

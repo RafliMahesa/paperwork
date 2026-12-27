@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paperwork</title>
+<meta name="claude:search" content="Paperwork, a private PDF and image toolbox. PDFs: edit, sign, merge, split, organize, rotate, compress, repair, redact, crop, number, watermark, fill and make forms, protect, unlock, compare, OCR, convert to and from Word, Excel, PowerPoint, JPG, HTML and Markdown. Images: photo editor, resize, crop, rotate, compress, convert (HEIC, PNG, JPG, WebP, TIFF, SVG, PSD, RAW), remove background, enlarge, blur faces, watermark, memes, GIFs, HTML to image, image to text.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<style>
+%CSS%
+</style>
+</head>
+<body data-in="home">
+<header class="top">
+  <a class="brand" href="#home" aria-label="Paperwork, home">Paperwork</a>
+  <nav aria-label="Shortcuts"><a href="#merge">Merge</a><a href="#split">Split</a><a href="#compress">Compress</a><a href="#edit">Edit</a><a href="#sign">Sign</a><a href="#pdf2word">PDF to Word</a><a href="#imgedit">Photo editor</a><a href="#imgresize">Resize image</a></nav>
+  <span id="engine" role="status"></span>
+</header>
+<main id="main">
+  <div id="home">
+    <section class="hero">
+      <div class="hero-text">
+        <h1>What does your file need?</h1>
+        <form id="findform" role="search"><label class="sr" for="find">Search the tools</label><input id="find" type="search" placeholder="Merge, sign, shrink, convert" autocomplete="off" enterkeyhint="go"></form>
+        <p>Or <label class="under"><input type="file" class="sr" id="any" multiple>choose a file</label> and see what fits.<span class="drop-hint"> Dropping one here works too.</span></p>
+      </div>
+      <picture><source media="(max-width: 699px)" srcset="%HEROMOB%" width="1100" height="1100"><img class="hero-art" src="%HERO%" alt="" width="2400" height="1008"></picture>
+    </section>
+    <div id="jump" role="group" aria-label="Kinds of tools"></div>
+    <div id="found" hidden></div>
+    <div id="shelves"></div>
+    <p class="foot">%FOOT%</p>
+  </div>
+</main>
+<div id="say" role="status" aria-live="polite"></div>
+%DATA%
+%APP%
+</body>
+</html>
