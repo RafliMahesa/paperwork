@@ -1,8 +1,8 @@
 // The PDF editor. Things you add (text, pictures, drawings) stay movable objects on top of the page until you save.
 // Existing text is changed by the engine itself, so what you replace is really gone from the file.
-import { h, icon as ikon, btn as tombol, ibtn as tombolIkon, say as pesan, stem, run as mesin, busy as sibuk, openPdf as bukaPdf, openImage as bacaGambar, shut, drawPage as gambarHalaman, dialog, fontBytes as hurufUi, swatches as warna, count } from "./kit.js";
+import { h, icon as ikon, btn as tombol, ibtn as tombolIkon, say as pesan, stem, run as mesin, busy as sibuk, openPdf as bukaPdf, openImage as bacaGambar, shut, drawPage as gambarHalaman, dialog, dropZone, kindOf, fontBytes as hurufUi, swatches as warna, count } from "./kit.js";
 import { TEXT, pathOf, toSvg } from "./shapes.js";
-import { frame, result } from "./tools-ui.js";
+import { frame, result, land, discard } from "./tools-ui.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const s = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) if (attrs[k] !== undefined && attrs[k] !== null) e.setAttribute(k, attrs[k]); return e; };
@@ -31,35 +31,39 @@ export function makeEditor(app, key) {
   const teken = key === "sign", ALAT = teken ? SIGN : EDIT, F = frame(app, key, { onfiles: terima });
   const el = F.el, kerja = h("div.kerja", { hidden: true }), akhir = h("div.end", { hidden: true });
   el.append(kerja, akhir);
-  const layar = (w) => { F.start.hidden = w !== "start"; kerja.hidden = w !== "work"; akhir.hidden = w !== "end"; el.dataset.at = w === "work" ? "bench" : w; app.at(key, w === "work" ? "bench" : w); window.scrollTo?.(0, 0); };
+  const layar = (w) => { const dulu = el.dataset.at; F.start.hidden = w !== "start"; kerja.hidden = w !== "work"; akhir.hidden = w !== "end"; el.dataset.at = w === "work" ? "bench" : w; app.at(key, el.dataset.at); window.scrollTo?.(0, 0); if (dulu && dulu !== el.dataset.at) land(el); };
 
-  let doc = null, hal = 0, zoom = 1, pas = true, alat = teken ? "pilih" : "ubah", terpilih = null, items = {}, images = {}, riwayat = [], ulangan = [], baris = {}, nomor = 0, giliran = 0, antre = Promise.resolve();
+  let doc = null, hal = 0, zoom = 1, pas = true, alat = teken ? "pilih" : "ubah", terpilih = null, items = {}, images = {}, riwayat = [], ulangan = [], baris = {}, nomor = 0, giliran = 0, kotor = false, antre = Promise.resolve();
   const gaya = { tinta: "#17171a", tebal: 2, stabilo: STABILO[0], bentuk: "rect", isi: null, font: "sans", size: 14, bold: false, italic: false };
 
   /* ---- kerangka layar ---- */
   const namaEl = h("b"), halEl = h("input", { type: "number", min: 1, inputmode: "numeric", id: "ed-hal", "aria-label": "Page", onchange: () => keHalaman(Math.round(+halEl.value) - 1) }), totalEl = h("span");
   const bBatal = tombolIkon("Undo", "undo", () => mundur()), bUlang = tombolIkon("Redo", "redo", () => maju());
-  const kanvas = h("canvas"), svg = s("svg", { class: "lapisan" }), bingkai = h("div.pegang", { hidden: true }), kertas = h("div.halaman", null, kanvas, svg, bingkai), panggung = h("div.panggung", null, kertas);
+  const kanvas = h("canvas", { role: "img", "aria-label": "The page" }), svg = s("svg", { class: "lapisan", role: "group", "aria-label": "Text and things on the page" }), bingkai = h("div.pegang", { hidden: true }), kertas = h("div.halaman", null, kanvas, svg, bingkai), panggung = h("div.panggung", { tabindex: 0, role: "region", "aria-label": "Page view" }, kertas);
   const bar = h("div.alat-bar", { role: "toolbar", "aria-label": "Tools" }, ALAT.map(([k, n, i]) => h("button", { type: "button", "data-alat": k, "aria-pressed": "false", onclick: () => ganti(k) }, ikon(i), h("span", null, n))));
   const sifat = h("div.sifat"), bantu = h("p.bantu", { role: "status" });
   const inpGambar = h("input.sr", { type: "file", accept: "image/*", id: "ed-gambar", tabindex: "-1", onchange: () => { const f = inpGambar.files[0]; inpGambar.value = ""; if (f) tambahGambar(f); } });
   kerja.append(
-    h("div.ed-atas", null, h("a.ib", { href: "#home", "aria-label": "All tools", title: "All tools" }, ikon("back")), namaEl, h("span.gap"), bBatal, bUlang, tombol(teken ? "Finish" : "Save PDF", null, () => selesai(), ".go")),
+    h("div.ed-atas", null, h("a.ib", { href: "#home", "aria-label": "All tools", title: "All tools" }, ikon("back")), h("h1.sr", null, F.T.name), namaEl, tombolIkon("Open another file", "open", () => F.picker.inp.click()), h("span.gap"), bBatal, bUlang, tombol(teken ? "Finish" : "Save PDF", null, () => selesai(), ".go")),
     bar, h("div.ed-sifat", null, sifat, bantu), panggung,
     h("div.ed-bawah", null, tombolIkon("Previous page", "back", () => keHalaman(hal - 1)), h("label", null, halEl, totalEl), tombolIkon("Next page", "next", () => keHalaman(hal + 1)), h("span.gap"),
       tombolIkon("Zoom out", "minus", () => aturZoom(zoom / 1.25)), tombol("Fit", null, () => { pas = true; tata(); lukisDasar(); }, ".plain"), tombolIkon("Zoom in", "plus", () => aturZoom(zoom * 1.25))), inpGambar);
 
   /* ---- file ---- */
   async function terima([file]) {
-    const d = await sibuk(`Opening ${file.name}`, async () => { const x = await bukaPdf(file); await pasangHuruf(); return x; });
-    if (!d) return;
+    if (berubah() && !await discard(doc.name)) return;
+    const d = await sibuk(`Opening ${file.name}`, async () => { const x = await bukaPdf(file); await pasangHuruf(); return x; }, { stop: true });
+    if (!d) return; kotor = false;
     if (doc) shut(doc);
     doc = d; hal = 0; items = {}; images = {}; riwayat = []; ulangan = []; baris = {}; terpilih = null; pas = true;
-    namaEl.textContent = doc.name; totalEl.textContent = `/ ${doc.pages.length}`; halEl.max = doc.pages.length;
+    namaEl.textContent = namaEl.title = doc.name; totalEl.textContent = `/ ${doc.pages.length}`; halEl.max = doc.pages.length;
     layar("work");
     ganti(teken ? "pilih" : "ubah"); await muat(); if (teken) tandaTangan("ttd");
   }
-  function tutup() { shut(doc); doc = null; layar("start"); }
+  async function tutup() { if (berubah() && !await discard(doc.name)) return; shut(doc); doc = null; kotor = false; layar("start"); }
+  // a picture dropped or pasted on an open page goes onto that page
+  const jatuh = (l) => { const g = l.find((f) => kindOf(f) === "image"); if (!kerja.hidden && g) tambahGambar(g); else F.picker.take(l); };
+  dropZone(kerja, jatuh);
 
   /* ---- halaman ---- */
   const P = () => doc.pages[hal], daftar = () => (items[hal] ??= []);
@@ -90,17 +94,18 @@ export function makeEditor(app, key) {
     const b = baris[hal];
     if (alat === "ubah" && b) bantu.textContent = b.scan ? "This page is a scan, so its text is a picture. Use Erase, then Add text." : b.lines.length ? BANTU.ubah : "There's no text on this page.";
   }
-  function keHalaman(n) { if (!doc) return; n = Math.max(0, Math.min(doc.pages.length - 1, n || 0)); if (n === hal) { halEl.value = hal + 1; return; } hal = n; kanvas.width = kanvas.width; return muat(); }
+  function keHalaman(n) { if (!doc) return; n = Math.max(0, Math.min(doc.pages.length - 1, n || 0)); if (n === hal) { halEl.value = hal + 1; return; } hal = n; kanvas.width = kanvas.width; panggung.scrollTop = 0; return muat(); }
 
   /* ---- riwayat ---- */
   const potret = () => JSON.stringify(daftar());
-  function catat(sebelum) { if (sebelum !== potret()) { riwayat.push({ hal, sebelum, sesudah: potret() }); ulangan = []; tombolRiwayat(); } }
+  function catat(sebelum) { if (sebelum !== potret()) { kotor = true; riwayat.push({ hal, sebelum, sesudah: potret() }); ulangan = []; tombolRiwayat(); } }
+  const berubah = () => kotor && riwayat.length > 0;      // not after everything was undone, or once it's downloaded
   function tombolRiwayat() { bBatal.disabled = !riwayat.length; bUlang.disabled = !ulangan.length; }
   const mundur = () => langkah(riwayat, ulangan, "undo", "sebelum"), maju = () => langkah(ulangan, riwayat, "redo", "sesudah");
   // satu per satu, supaya ketukan cepat tidak saling mendahului
   const langkah = (dari, ke, cmd, sisi) => (antre = antre.then(async () => {
     const e = dari.pop(); if (!e) return;
-    ke.push(e); tombolRiwayat(); terpilih = null;
+    kotor = true; ke.push(e); tombolRiwayat(); terpilih = null;
     const pindah = e.hal !== hal; hal = e.hal;
     if (e.mesin) { await sibuk(cmd === "undo" ? "Undoing" : "Redoing", () => mesin(cmd, { id: doc.id })); baris = {}; await muat(); }
     else { items[hal] = JSON.parse(e[sisi]); pindah ? await muat() : (pilih(null), lukis()); }
@@ -141,8 +146,8 @@ export function makeEditor(app, key) {
     }
     for (const o of daftar()) {
       const e = buatSvg(o), b = kotak(o), m = Math.max(6 / zoom, 3);
-      const kena = s("rect", { class: "kena", x: b.x - m, y: b.y - m, width: b.w + m * 2, height: b.h + m * 2 });
-      kena.addEventListener("click", (ev) => { if (alat === "pilih") { ev.stopPropagation(); pilih(o); } });
+      const kena = s("rect", { class: o.t === "text" ? "kena teks" : "kena", x: b.x - m, y: b.y - m, width: b.w + m * 2, height: b.h + m * 2 });
+      kena.addEventListener("click", (ev) => { if (alat === "pilih") { ev.stopPropagation(); pilih(o); } else if (alat === "ubah") tulis(o); });
       kena.addEventListener("dblclick", () => { if (o.t === "text") tulis(o); });
       kids.push(e, kena);
     }
@@ -253,10 +258,10 @@ export function makeEditor(app, key) {
   /* ---- teks ---- */
   async function tulis(o, x, y) {
     const baru = !o;
-    const t = await dialog(baru ? "Add text" : "Edit text", (tutup, form) => {
+    const t = await dialog(baru ? "Add text" : "Change the text", (tutup, form) => {
       const ta = h("textarea", { rows: 3, id: "ed-teks", "aria-label": "Text", "data-focus": true }); ta.value = o?.text || "";
       form.addEventListener("submit", () => tutup(ta.value));
-      return [ta, h("div.acts", null, h("button.plain", { type: "button", onclick: () => tutup(null) }, "Cancel"), h("button.go", { type: "submit" }, "Add"))];
+      return [ta, h("div.acts", null, h("button.plain", { type: "button", onclick: () => tutup(null) }, "Cancel"), h("button.go", { type: "submit" }, baru ? "Add" : "Change"))];
     });
     if (t === null) return;
     const teks = t.replace(/\t/g, "    ").replace(/\s+$/, ""), sb = potret();
@@ -286,7 +291,7 @@ export function makeEditor(app, key) {
   const hapusArea = (box) => lewatMesin("Erasing", "erase", { box }, () => {});
   const lewatMesin = (label, cmd, args, lalu, di = hal) => (antre = antre.then(() => sibuk(label, async () => {
     const r = await mesin(cmd, { id: doc.id, page: di, ...args });
-    if (r?.same) return;
+    if (r?.same) return; kotor = true;
     riwayat.push({ hal: di, mesin: true }); ulangan = []; tombolRiwayat();
     delete baris[di];
     await lukisDasar();
@@ -296,7 +301,7 @@ export function makeEditor(app, key) {
 
   // the middle of the part of the page on screen, a little lower for each thing already there
   function tengah() {
-    const b = kertas.getBoundingClientRect(), vis = (Math.max(b.top, 0) + Math.min(b.bottom, window.innerHeight || 800)) / 2, y = (vis - b.top) / zoom, n = daftar().filter((o) => o.t !== "hl").length % 6;
+    const b = kertas.getBoundingClientRect(), v = panggung.getBoundingClientRect(), vis = (Math.max(b.top, v.top, 0) + Math.min(b.bottom, v.bottom, window.innerHeight)) / 2, y = (vis - b.top) / zoom, n = daftar().filter((o) => o.t !== "hl").length % 6;
     return { cx: P().w / 2, cy: Math.max(50, Math.min(P().h - 50, (y > 0 && y < P().h ? y : P().h / 2) + n * 38)) };
   }
   /* ---- gambar dan tanda tangan ---- */
@@ -373,11 +378,12 @@ export function makeEditor(app, key) {
   const hapusItem = (o) => { const sb = potret(); items[hal] = daftar().filter((x) => x !== o); catat(sb); pilih(null); lukis(); };
   function salinItem(o) { const sb = potret(), n = JSON.parse(JSON.stringify(o)); geser(n, JSON.parse(JSON.stringify(o)), 14, 14); tambah(n); catat(sb); lukis(); pilih(n); }
   function set(o, k, v) { if (o) { const sb = potret(); o[k] = v; catat(sb); lukis(); tampilSifat(); } }
-  const pakai = (label, opsi, val, fn) => h("label.kecil-pilih", null, h("span", null, label), h("select", { "aria-label": label, onchange: (e) => fn(e.target.value) }, opsi.map(([v, t]) => h("option", { value: String(v), selected: String(v) === String(val) }, t))));
+  const pakai = (label, opsi, val, fn) => h("label.kecil-pilih", null, h("span" + (label === "Font" ? ".sr" : ""), null, label), h("select", { "aria-label": label, onchange: (e) => fn(e.target.value) }, opsi.map(([v, t]) => h("option", { value: String(v), selected: String(v) === String(val) }, t))));
   function tampilSifat() {
     const o = terpilih, t = o ? o.t : { teks: "text", stabilo: "hl", pena: "pen", bentuk: gaya.bentuk }[alat], k = [];
     const nilai = (a, g) => o ? o[a] : gaya[g];
     const simpanGaya = (a, g) => (v) => { gaya[g] = v; if (o) set(o, a, v); else tampilSifat(); };
+    if (o) k.push(h("div.group", null, tombolIkon("Delete", "trash", () => hapusItem(o)), tombolIkon("Duplicate", "copy", () => salinItem(o))), o.t === "text" && tombol("Change text", "retype", () => tulis(o), ".plain"));
     if (alat === "bentuk" && !o) k.push(h("div.group", null, [["rect", "Box"], ["ellipse", "Circle"], ["line", "Line"], ["arrow", "Arrow"]].map(([b, n]) => h("button.ib", { type: "button", "aria-label": n, title: n, "aria-pressed": String(gaya.bentuk === b), onclick: () => { gaya.bentuk = b; tampilSifat(); } }, ikon(b)))));
     if (t === "text") {
       const uk = [...new Set([8, 10, 11, 12, 14, 18, 24, 36, 48, 72, nilai("size", "size")])].sort((a, b) => a - b);
@@ -388,7 +394,6 @@ export function makeEditor(app, key) {
     else if (t && t !== "image") k.push(warna(t === "text" ? "Colour" : "Line", nilai("color", "tinta"), simpanGaya("color", "tinta"), TINTA));
     if (["pen", "rect", "ellipse", "line", "arrow"].includes(t)) k.push(pakai("Thickness", [...new Set([1, 1.6, 2, 3, 5, 8, 12, nilai("width", "tebal")])].sort((a, b) => a - b).filter((v) => v !== 1.6 || nilai("width", "tebal") === 1.6).map((v) => [v, String(v)]), nilai("width", "tebal"), (v) => simpanGaya("width", "tebal")(+v)));
     if (t === "rect" || t === "ellipse") k.push(pakai("Fill", [["", "None"], ["#ffffff", "White"], ["#ffe14a", "Yellow"], ["#cfe0ff", "Light blue"], ["#17171a", "Black"]], nilai("fill", "isi") || "", (v) => { simpanGaya("fill", "isi")(v || null); if (v) pesan("A filled shape only covers what's below it. To really remove something, use Erase or Redact PDF.", 7000); }));
-    if (o) k.push(o.t === "text" && tombol("Edit text", "retype", () => tulis(o), ".plain"), tombolIkon("Duplicate", "copy", () => salinItem(o)), tombolIkon("Delete", "trash", () => hapusItem(o)));
     sifat.replaceChildren(...k.filter(Boolean));
     if (!(alat === "ubah" && baris[hal])) bantu.textContent = o ? "" : BANTU[alat] || "";
   }
@@ -404,8 +409,10 @@ export function makeEditor(app, key) {
   }
 
   document.addEventListener("keydown", (e) => {
-    if (kerja.hidden || !el.isConnected || el.closest("[hidden]") || document.querySelector(".veil") || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (kerja.hidden || !el.isConnected || el.closest("[hidden]") || document.querySelector(".veil")) return;
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (ctrl && k === "s") { e.preventDefault(); return selesai(); }
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     if (ctrl && k === "z") { e.preventDefault(); e.shiftKey ? maju() : mundur(); }
     else if (ctrl && k === "y") { e.preventDefault(); maju(); }
     else if (terpilih && (k === "delete" || k === "backspace")) { e.preventDefault(); hapusItem(terpilih); }
@@ -417,13 +424,11 @@ export function makeEditor(app, key) {
   async function selesai() {
     await antre;
     if (teken && !Object.values(items).flat().length) return pesan("Add your signature first.");
-    await sibuk("Saving the PDF", async () => {
-      const pakaiImg = {};
-      for (const o of Object.values(items).flat()) if (o.t === "image") pakaiImg[o.img] = images[o.img].bytes;
-      const o = await mesin("burn", { id: doc.id, items, images: pakaiImg });
-      akhir.replaceChildren(result(app, key, { name: `${stem(doc.name)}-${teken ? "signed" : "edited"}.pdf`, bytes: o.bytes, note: [`${count(doc.pages.length, "page")}.`, teken && "This is a drawn signature, not a certificate-based one.", doc.encrypted && "The original was locked. This copy isn't."].filter(Boolean).join(" "), again: () => { layar("work"); tata(); }, fresh: tutup }));
-      layar("end");
-    });
+    if (!riwayat.length) return pesan("Nothing has changed yet.");
+    const o = await sibuk("Saving the PDF", () => { const pakaiImg = {}; for (const x of Object.values(items).flat()) if (x.t === "image") pakaiImg[x.img] = images[x.img].bytes; return mesin("burn", { id: doc.id, items, images: pakaiImg }); }, { stop: true });
+    if (!o) return;
+    akhir.replaceChildren(result(app, key, { name: `${stem(doc.name)}-${teken ? "signed" : "edited"}.pdf`, bytes: o.bytes, note: [`${count(doc.pages.length, "page")}.`, teken && "This is a drawn signature, not a certificate-based one.", doc.encrypted && "The original was locked. This copy isn't."].filter(Boolean).join(" "), back: "Keep editing", again: () => { layar("work"); tata(); }, fresh: tutup, saved: () => { kotor = false; } }));
+    layar("end");
   }
 
   let lebarTerakhir = 0;
@@ -431,5 +436,5 @@ export function makeEditor(app, key) {
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(ukur).observe(panggung);
   tombolRiwayat();
   layar("start");
-  return { el, take: terima, shown: ukur };
+  return { el, take: terima, drop: jatuh, shown: ukur, dirty: berubah };
 }

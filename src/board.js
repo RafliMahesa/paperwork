@@ -3,15 +3,18 @@ import { h, ibtn, btn, busy, drawPage } from "./kit.js";
 const NS = "http://www.w3.org/2000/svg";
 export const s = (tag, a, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in a) if (a[k] !== undefined && a[k] !== null && a[k] !== false) e.setAttribute(k, a[k]); e.append(...kids.filter(Boolean)); return e; };
 
-export function board(doc, { onpage, paintWith, tall } = {}) {
+export function board(doc, { onpage, paintWith, tall, mini } = {}) {
   let page = 0, zoom = 1, fit = true, turn = 0;
-  const canvas = h("canvas"), layer = s("svg", { class: "layer" }), extra = h("div.over"), sheet = h("div.sheet", null, canvas, layer, extra), room = h("div.room", null, sheet);
+  const canvas = h("canvas", { role: "img", "aria-label": "Page 1" }), layer = s("svg", { class: "layer", role: "group", "aria-label": "Marks on the page" }), extra = h("div.over"), sheet = h("div.sheet", null, canvas, layer, extra), room = h("div.room", null, sheet);
   const no = h("input", { type: "number", min: 1, max: doc.pages.length, value: "1", inputmode: "numeric", "aria-label": "Page", onchange: () => go(Math.round(+no.value) - 1) });
   const bar = h("div.pager", null, ibtn("Previous page", "back", () => go(page - 1)), h("label", null, no, h("span", null, `/ ${doc.pages.length}`)), ibtn("Next page", "next", () => go(page + 1)), h("span.gap"),
     ibtn("Zoom out", "minus", () => setZoom(zoom / 1.25)), btn("Fit", null, () => { fit = true; lay(); paint(); }, ".plain"), ibtn("Zoom in", "plus", () => setZoom(zoom * 1.25)));
   const P = () => doc.pages[page];
   function lay() {
-    if (fit) { const w = (room.clientWidth || Math.min(900, window.innerWidth || 900)) - 32, hh = tall ? 1e9 : Math.max(420, (window.innerHeight || 800) - 190); zoom = Math.max(0.15, Math.min(2, w / P().w, hh / P().h)); }
+    if (fit) { const w = (room.clientWidth || Math.min(900, window.innerWidth || 900)) - 32, all = window.innerHeight || 800;
+      // on a phone the options below stay in view
+      const hh = tall ? 1e9 : window.innerWidth < 820 ? all * (mini ? 0.34 : 0.5) : Math.max(420, all - 190);
+      zoom = Math.max(0.15, Math.min(2, w / P().w, hh / P().h)); }
     sheet.style.width = P().w * zoom + "px"; sheet.style.height = P().h * zoom + "px";
     layer.setAttribute("viewBox", `0 0 ${P().w} ${P().h}`);
     api.onlay?.();
@@ -24,7 +27,7 @@ export function board(doc, { onpage, paintWith, tall } = {}) {
   }
   let wait;
   function setZoom(z) { fit = false; zoom = Math.max(0.15, Math.min(5, z)); lay(); clearTimeout(wait); wait = setTimeout(paint, 180); }
-  async function go(n, force) { n = Math.max(0, Math.min(doc.pages.length - 1, n || 0)); no.value = n + 1; if (n === page && !force) return; page = n; canvas.width = canvas.width; lay(); onpage?.(page); await busy("Opening the page", paint); }
+  async function go(n, force) { n = Math.max(0, Math.min(doc.pages.length - 1, n || 0)); no.value = n + 1; if (n === page && !force) return; page = n; canvas.width = canvas.width; canvas.setAttribute("aria-label", `Page ${n + 1}`); lay(); onpage?.(page); await busy("Opening the page", paint); }
   const at = (e) => { const r = sheet.getBoundingClientRect(); return [Math.max(0, Math.min(P().w, (e.clientX - r.left) / zoom)), Math.max(0, Math.min(P().h, (e.clientY - r.top) / zoom))]; };
   let last = 0;
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (fit && room.clientWidth && Math.abs(room.clientWidth - last) > 2) { last = room.clientWidth; const z = zoom; lay(); if (Math.abs(z - zoom) > 0.005) { clearTimeout(wait); wait = setTimeout(paint, 120); } } }).observe(room);

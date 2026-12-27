@@ -1,5 +1,5 @@
 // The page's side of the picture tools: loading the engines, opening files, drawing on canvases.
-import { h, own, start, txt, run, say, wake, Fault, hooks, fontBytes, paint } from "./kit.js";
+import { h, own, start, txt, run, wake, Fault, cancelled, hooks, fontBytes, paint } from "./kit.js";
 
 const S = () => window.SIZES || {};
 const loader = (names, onload) => { const got = {}, all = names.reduce((a, n) => a + (S()[n] || 0), 0) || 1; return Promise.all(names.map((n) => own(n, (b) => { got[n] = b; onload?.(Math.min(0.99, Object.values(got).reduce((a, v) => a + v, 0) / all)); }))); };
@@ -28,8 +28,8 @@ export async function faces(p, text) { const go = await brain(0, "faces", pct(te
 export async function enlarge(p, text) {
   const n = typeof Worker === "undefined" ? 1 : Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2))), T = 144, rows = []; for (let y = 0; y < p.h; y += T) rows.push([y, Math.min(p.h, y + T)]);
   const load = pct(text, "Loading the enlarger"), first = await brain(0, "upscale", load), go = [first, ...await Promise.all([...Array(Math.min(n, rows.length) - 1)].map((_, i) => brain(i + 1, "upscale", load)))], out = { w: p.w * 4, h: p.h * 4, data: new Uint8ClampedArray(p.w * p.h * 64) }; let done = 0, at = 0;
-  onstep = (v) => { done += v; text?.(`Adding detail ${Math.min(99, Math.round(done / (p.w * p.h) * 100))}%`); }; text?.("Adding detail 0%");
-  try { await Promise.all(go.map(async (f) => { while (at < rows.length) { const r = rows[at++], q = await f("enlarge", { ...p, rows: r }); out.data.set(q.data, r[0] * 4 * out.w * 4); } })); } finally { onstep = () => {}; }
+  onstep = (v) => { done += v; if (!text?.stopped?.()) text?.(`Adding detail ${Math.min(99, Math.round(done / (p.w * p.h) * 100))}%`); }; text?.("Adding detail 0%");
+  try { await Promise.all(go.map(async (f) => { while (at < rows.length) { if (text?.stopped?.()) throw cancelled(); const r = rows[at++], q = await f("enlarge", { ...p, rows: r }); out.data.set(q.data, r[0] * 4 * out.w * 4); } })); } finally { onstep = () => {}; }
   return out;
 }
 

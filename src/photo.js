@@ -1,6 +1,6 @@
 // The photo editor. Every change is kept as a setting, so nothing is lost until the picture is saved.
-import { h, icon, btn, ibtn, say, stem, busy, dialog, select, choice, swatches, picker } from "./kit.js";
-import { frame, result } from "./tools-ui.js";
+import { h, icon, btn, ibtn, say, stem, busy, dialog, dropZone, select, choice, swatches, picker } from "./kit.js";
+import { frame, result, land, discard } from "./tools-ui.js";
 import { boxes, s } from "./board.js";
 import { SHAPES, sheetOf, wrapWords } from "./image-ui.js";
 import { pix, openPic, picture, show, read, letters, fontCss, FACES } from "./image-kit.js";
@@ -48,23 +48,25 @@ const edge = (st) => ({ thin: { size: 0.025 }, wide: { size: 0.08 }, instant: { 
 
 export function photo(app, key) {
   const f = frame(app, key, { kind: "image", onfiles: take }), work = h("div.kerja", { hidden: true }), end = h("div.end", { hidden: true }), el = f.el; el.append(work, end);
-  const screen = (w) => { f.start.hidden = w !== "start"; work.hidden = w !== "work"; end.hidden = w !== "end"; el.dataset.at = w === "work" ? "bench" : w; app.at(key, w === "work" ? "bench" : w); window.scrollTo?.(0, 0); };
-  let it = null, st = fresh(), past = [], next = [], tool = "pick", on = null, zoom = 1, fit = true, cut = null, lit = null, pen = { color: "#e5321f", width: 8, kind: "rect", fill: true }, words = { font: "sans", bold: true, italic: false, color: "#ffffff", edge: "", plate: "" }, images = {}, n = 0;
+  const screen = (w) => { const was = el.dataset.at; f.start.hidden = w !== "start"; work.hidden = w !== "work"; end.hidden = w !== "end"; el.dataset.at = w === "work" ? "bench" : w; app.at(key, el.dataset.at); window.scrollTo?.(0, 0); if (was && was !== el.dataset.at) land(el); };
+  let it = null, st = fresh(), past = [], next = [], tool = "pick", on = null, zoom = 1, fit = true, cut = null, lit = null, dirty = false, pen = { color: "#e5321f", width: 8, kind: "rect", fill: true }, words = { font: "sans", bold: true, italic: false, color: "#ffffff", edge: "", plate: "" }, images = {}, n = 0;
   const title = h("b"), undo = ibtn("Undo", "undo", () => step(past, next)), redo = ibtn("Redo", "redo", () => step(next, past)), bar = h("div.alat-bar", { role: "toolbar", "aria-label": "Tools" }, TOOLS.map(([k, t, i]) => h("button", { type: "button", "data-k": k, "aria-pressed": "false", onclick: () => use(k) }, icon(i), h("span", null, t))));
-  const props = h("div.ed-sifat"), under = h("canvas"), top = h("canvas"), hands = h("div.hands"), sheet = h("div.halaman.clear", null, under, top, hands), room = h("div.panggung", null, sheet), pct = h("b");
+  const props = h("div.ed-sifat"), under = h("canvas", { role: "img", "aria-label": "The picture" }), top = h("canvas", { "aria-hidden": "true" }), hands = h("div.hands"), sheet = h("div.halaman.clear", null, under, top, hands), room = h("div.panggung", { tabindex: 0, role: "region", "aria-label": "Picture view" }, sheet), pct = h("b");
   const pick = picker({ kind: "image", id: "photo-add", onfiles: async ([x]) => { const p = await busy("Opening the picture", () => openPic(x)); if (!p) return; const k = "p" + ++n; images[k] = { c: picture(p.pre), bytes: p.bytes }; const w = Math.min(420, H() * 0.6 * p.w / p.h); add({ t: "image", key: k, w, h: w * p.h / p.w }); } });
-  work.append(h("div.ed-atas", null, ibtn("Close without saving", "close", async () => { if (!past.length || await sure()) { f.fresh(); screen("start"); } }), title, h("span.gap"), undo, redo, h("button.go", { type: "button", onclick: finish }, "Save")), bar, props, room, h("div.ed-bawah", null, h("span.gap"), ibtn("Zoom out", "minus", () => scale(zoom / 1.25)), pct, ibtn("Zoom in", "plus", () => scale(zoom * 1.25)), btn("Fit", null, () => { fit = true; lay(); }, ".plain")), pick.inp);
-  const sure = () => dialog("Close without saving?", (done) => [h("p", null, "Your changes to this picture will be lost."), h("div.acts", null, h("button.plain", { type: "button", onclick: () => done(null) }, "Keep editing"), h("button.go", { type: "button", onclick: () => done(true) }, "Close"))]);
-  f.reset = () => { it = null; st = fresh(); past = []; next = []; on = null; images = {}; };
+  work.append(h("div.ed-atas", null, h("a.ib", { href: "#home", "aria-label": "All tools", title: "All tools" }, icon("back")), h("h1.sr", null, f.T.name), title, ibtn("Open another file", "open", () => f.picker.inp.click()), h("span.gap"), undo, redo, h("button.go", { type: "button", onclick: finish }, "Save")), bar, props, room, h("div.ed-bawah", null, h("span.gap"), ibtn("Zoom out", "minus", () => scale(zoom / 1.25)), pct, ibtn("Zoom in", "plus", () => scale(zoom * 1.25)), btn("Fit", null, () => { fit = true; lay(); }, ".plain")), pick.inp);
+  f.reset = () => { it = null; st = fresh(); past = []; next = []; on = null; images = {}; dirty = false; };
+  // a picture dropped or pasted while one is open goes on top of it
+  const drop2 = (l) => (work.hidden ? f.picker : pick).take(l); dropZone(work, drop2);
 
   async function take([file]) {
-    const p = await busy(`Opening ${file.name}`, async (t) => { await letters(); return openPic(file, t); }); if (!p) return; f.reset(); it = p; title.textContent = p.name; screen("work"); fit = true; rebuild(); use("pick");
+    if (changed() && !await discard(it.name)) return;
+    const p = await busy(`Opening ${file.name}`, async (t) => { await letters(); return openPic(file, t); }, { stop: true }); if (!p) return; f.reset(); it = p; title.textContent = title.title = p.name; screen("work"); fit = true; rebuild(); use("pick");
   }
 
   /* ---- history: whole settings, small enough to copy ---- */
-  const snap = () => JSON.stringify(st);
-  function save(before) { if (before === snap()) return; past.push(before); if (past.length > 80) past.shift(); next = []; marks(); }
-  function step(from, to) { const x = from.pop(); if (!x) return; to.push(snap()); st = JSON.parse(x); on = null; rebuild(); marks(); options(); }
+  const snap = () => JSON.stringify(st), changed = () => dirty && past.length > 0;      // not after everything was undone, or once it's downloaded
+  function save(before) { if (before === snap()) return; dirty = true; past.push(before); if (past.length > 80) past.shift(); next = []; marks(); }
+  function step(from, to) { const x = from.pop(); if (!x) return; dirty = true; to.push(snap()); st = JSON.parse(x); on = null; rebuild(); marks(); options(); }
   const marks = () => { undo.disabled = !past.length; redo.disabled = !next.length; };
   const change = (fn, all) => { const b = snap(); fn(); save(b); all ? rebuild() : paintTop(); };
 
@@ -75,7 +77,7 @@ export function photo(app, key) {
   let wait; const relight = () => { clearTimeout(wait); wait = setTimeout(light, 24); };
   const rim = () => { const e = edge(st), m = Math.min(cut.w, cut.h) / cut.w * U; return e ? { s: e.size * m, b: (e.bottom ?? e.size) * m } : { s: 0, b: 0 }; };
   function lay() {
-    const r = rim(), W = U + r.s * 2, T = H() + r.s + r.b; if (fit) zoom = Math.max(0.05, Math.min(1.6, ((room.clientWidth || Math.min(1000, window.innerWidth || 900)) - 28) / W, Math.max(260, (window.innerHeight || 800) - (window.innerWidth < 820 ? 330 : 300)) / T)); pct.textContent = Math.round(zoom * 100) + "%";
+    const r = rim(), W = U + r.s * 2, T = H() + r.s + r.b; if (fit) zoom = Math.max(0.05, Math.min(1.6, (room.clientWidth - 28) / W, Math.max(180, room.clientHeight - 40) / T)); pct.textContent = Math.round(zoom * 100) + "%";
     sheet.style.width = W * zoom + "px"; sheet.style.height = T * zoom + "px"; sheet.style.background = r.s ? st.tint : ""; for (const c of [under, top, hands]) Object.assign(c.style, { left: r.s * zoom + "px", top: r.s * zoom + "px", width: U * zoom + "px", height: H() * zoom + "px" }); paintTop();
   }
   const scale = (z) => { fit = false; zoom = Math.max(0.1, Math.min(4, z)); lay(); };
@@ -109,7 +111,8 @@ export function photo(app, key) {
   const up = (e) => { if (!d || e.pointerId !== d.id) return; const q = d; d = null; if (q.pts) { st.list.push(strokeOf(q.pts.length > 1 ? q.pts : [q.pts[0], [q.pts[0][0] + 0.1, q.pts[0][1]]])); on = null; } save(q.before); paintTop(); };
   hands.addEventListener("pointerup", up); hands.addEventListener("pointercancel", up); hands.addEventListener("dblclick", () => now()?.t === "text" && write(now()));
   document.addEventListener("keydown", (e) => {
-    if (work.hidden || !el.isConnected || el.closest("[hidden]") || document.querySelector(".veil") || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), o = now();
+    if (work.hidden || !el.isConnected || el.closest("[hidden]") || document.querySelector(".veil")) return; const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), o = now();
+    if (c && k === "s") { e.preventDefault(); return finish(); } if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     if (c && k === "z") { e.preventDefault(); e.shiftKey ? step(next, past) : step(past, next); } else if (c && k === "y") { e.preventDefault(); step(next, past); } else if (o && (k === "delete" || k === "backspace")) { e.preventDefault(); drop(); } else if (o && k.startsWith("arrow")) { e.preventDefault(); const m = e.shiftKey ? 20 : 3; change(() => { o.x += k === "arrowleft" ? -m : k === "arrowright" ? m : 0; o.y += k === "arrowup" ? -m : k === "arrowdown" ? m : 0; }); } else if (k === "escape") { on = null; options(); paintTop(); }
   });
   const drop = () => { change(() => { st.list.splice(on, 1); on = null; }); options(); };
@@ -135,7 +138,7 @@ export function photo(app, key) {
 
   /* ---- the bar that changes with the tool ---- */
   function range(min, max, val, live, stepBy = 1, end0) { const i = h("input", { type: "range", min, max, step: stepBy, oninput: () => { out.textContent = i.value; live(+i.value); }, onchange: () => end0?.() }), out = h("output", null, String(val)); i.value = val; return h("span.range", null, i, out); }
-  const mini = (label, opts, val, fn) => h("label.kecil-pilih", null, h("span", null, label), select(opts, val, fn)), flag = (t, cls, v, fn) => h("button.ib" + cls, { type: "button", "aria-label": t, title: t, "aria-pressed": String(!!v), onclick: fn }, t[0]);
+  const mini = (label, opts, val, fn) => h("label.kecil-pilih", null, h("span" + (label === "Font" ? ".sr" : ""), null, label), select(opts, val, fn)), flag = (t, cls, v, fn) => h("button.ib" + cls, { type: "button", "aria-label": t, title: t, "aria-pressed": String(!!v), onclick: fn }, t[0]);
   function options() {
     const o = now(), kids = []; for (const b of bar.children) b.setAttribute("aria-pressed", String(b.dataset.k === tool));
     const live = (fn) => { let b = null; return [(v) => { b ??= snap(); fn(v); relight(); }, () => { if (b) save(b); b = null; }]; };
@@ -147,12 +150,13 @@ export function photo(app, key) {
     else if (tool === "sticker") kids.push(h("div.emoji", { role: "group", "aria-label": "Stickers" }, EMOJI.map((c) => h("button", { type: "button", "aria-label": "Add " + c, onclick: () => add({ t: "emoji", text: c, w: 170, h: 170 }) }, c))));
     else if (o) {
       const set = (k, after) => (v) => { change(() => { o[k] = v; if (o.t === "text") { measure(o); if (k in words) words[k] = v || ""; } after?.(); }); options(); };
-      if (o.t === "text") kids.push(mini("Font", Object.entries(FACES), o.font, set("font")), h("div.group", null, flag("Bold", ".b", o.bold, () => set("bold")(!o.bold)), flag("Italic", ".i", o.italic, () => set("italic")(!o.italic))), swatches("Colour", o.color, set("color"), COLS), mini("Outline", [["", "None"], ["#17171a", "Black"], ["#ffffff", "White"]], o.edge || "", (v) => set("edge")(v || null)), mini("Behind", [["", "Nothing"], ["#17171a", "Black"], ["#ffffff", "White"], ["#ffe14a", "Yellow"], ["#e5321f", "Red"]], o.plate || "", (v) => set("plate")(v || null)), btn("Change text", "retype", () => write(o), ".plain"));
+      kids.push(h("div.group", null, ibtn("Delete", "trash", drop), ibtn("Duplicate", "copy", () => add({ ...JSON.parse(JSON.stringify(o)), x: o.x + 30, y: o.y + 30 })), ibtn("Bring to front", "front", () => { change(() => { st.list.splice(on, 1); st.list.push(o); on = st.list.length - 1; }); })));
+      if (o.t === "text") kids.push(btn("Change text", "retype", () => write(o), ".plain"), mini("Font", Object.entries(FACES), o.font, set("font")), h("div.group", null, flag("Bold", ".b", o.bold, () => set("bold")(!o.bold)), flag("Italic", ".i", o.italic, () => set("italic")(!o.italic))), swatches("Colour", o.color, set("color"), COLS), mini("Outline", [["", "None"], ["#17171a", "Black"], ["#ffffff", "White"]], o.edge || "", (v) => set("edge")(v || null)), mini("Behind", [["", "Nothing"], ["#17171a", "Black"], ["#ffffff", "White"], ["#ffe14a", "Yellow"], ["#e5321f", "Red"]], o.plate || "", (v) => set("plate")(v || null)));
       if (o.t === "shape") kids.push(swatches("Colour", o.fill || o.color, (c) => { change(() => { if (o.fill) o.fill = c; o.color = c; }); }, COLS), mini("Style", [["fill", "Filled"], ["line", "Outline"]], o.fill ? "fill" : "line", (v) => { change(() => { o.fill = v === "fill" ? o.color : null; o.width = v === "fill" ? 0 : 9; }); }));
       if (o.t === "line" || o.t === "pen") kids.push(swatches("Colour", o.color, set("color"), COLS), mini("Thickness", [[3, "Thin"], [8, "Medium"], [18, "Thick"]], o.width, (v) => set("width")(+v)));
-      kids.push(mini("See-through", [[1, "Solid"], [0.7, "A little"], [0.4, "Half"], [0.18, "Mostly"]], o.alpha ?? 1, (v) => set("alpha")(+v)), ibtn("Bring to front", "front", () => { change(() => { st.list.splice(on, 1); st.list.push(o); on = st.list.length - 1; }); }), ibtn("Duplicate", "copy", () => add({ ...JSON.parse(JSON.stringify(o)), x: o.x + 30, y: o.y + 30 })), ibtn("Delete", "trash", drop));
+      kids.push(mini("See-through", [[1, "Solid"], [0.7, "A little"], [0.4, "Half"], [0.18, "Mostly"]], o.alpha ?? 1, (v) => set("alpha")(+v)));
     } else kids.push(h("p.bantu", null, st.list.length ? "Click something you added to move, resize or turn it." : "Pick a tool above to start."));
-    props.replaceChildren(h("div.sifat" + (/adjust|looks|sticker/.test(tool) ? ".full" : ""), null, kids));
+    const full = /adjust|looks|sticker/.test(tool); props.classList.toggle("full", full); props.replaceChildren(h("div.sifat" + (full ? ".full" : ""), null, kids));
   }
   const glyph = (k) => { const c = h("canvas", { width: 44, height: 44 }), x = c.getContext("2d"); x.translate(22, 22); outline(x, k, 38, 38); x.fillStyle = "#6b7080"; x.fill(); return c; };
   function shape(k) { const c = "#e5321f"; if (k === "line" || k === "arrow") add({ t: "line", arrow: k === "arrow", w: 320, h: 24, color: c, width: 10 }); else add({ t: "shape", kind: k, w: k === "rect" ? 320 : 240, h: k === "rect" ? 200 : 240, color: k === "bubble" ? "#ffffff" : c, fill: k === "bubble" ? "#ffffff" : k === "rect" || k === "ellipse" ? null : c, width: k === "rect" || k === "ellipse" ? 9 : 0 }); }
@@ -162,14 +166,16 @@ export function photo(app, key) {
   async function finish() {
     const r = await dialog("Save picture", (done, form) => { let type = "keep", size = 0; form.addEventListener("submit", () => done({ type, size })); const big = Math.max(it.w, it.h); return [choice("Format", [["keep", it.type === "png" || it.type === "webp" ? it.type.toUpperCase().replace("WEBP", "WebP") + ", like the original" : "JPG"], ["png", "PNG"], ["jpg", "JPG"], ["webp", "WebP"]].filter(([k, t], i, l) => !i || !l[0][1].startsWith(t)), "keep", (v) => { type = v; }), choice("Size", [[0, "Original"], ...[2048, 1080].filter((v) => v < big).map((v) => [v, `${v} px`])], 0, (v) => { size = v; }, ".inline"), h("div.acts", null, h("span.gap"), h("button.plain", { type: "button", onclick: () => done(null) }, "Cancel"), h("button.go", { type: "submit", "data-focus": true }, "Save"))]; });
     if (!r) return;
-    await busy("Saving the picture", async () => {
+    const out = await busy("Saving the picture", async () => {
       const a = await pix("pixels", { bytes: it.bytes, ops: base(st), ...(r.size ? { max: r.size } : {}) }), ops = [], with0 = colour(st), k = Math.min(1, Math.sqrt(1.2e7 / (a.w * a.h))), e = edge(st); if (Object.keys(with0).length) ops.push({ op: "adjust", with: with0 }); if (st.frame === "round") ops.push({ op: "corners", share: 0.08 });
       if (st.list.length) { const c = h("canvas"), used = {}; c.width = Math.round(a.w * k); c.height = Math.round(a.h * k); for (const o of st.list) if (o.t === "image" && !used[o.key]) used[o.key] = picture(await pix("pixels", { bytes: images[o.key].bytes, max: 2400 })); draw(c.getContext("2d"), c.width / U, st.list, used); ops.push({ op: "over", layer: read(c) }); }
       if (e) ops.push({ op: "border", ...e, color: st.tint }); const clear = st.frame === "round" || it.alpha, type = r.type === "keep" ? (clear && it.type !== "webp" ? "png" : it.type === "png" || it.type === "webp" ? it.type : "jpg") : r.type;
-      const out = await pix("make", { pixels: a, ops, out: { type, quality: 93 } }); end.replaceChildren(result(app, key, { name: `${stem(it.name)}-edited.${out.ext}`, bytes: out.bytes, note: `${out.w} × ${out.h} px.`, again: () => { screen("work"); lay(); }, fresh: () => { f.fresh(); screen("start"); } })); screen("end");
-    });
+      return pix("make", { pixels: a, ops, out: { type, quality: 93 } });
+    }, { stop: true });
+    if (!out) return;
+    end.replaceChildren(result(app, key, { name: `${stem(it.name)}-edited.${out.ext}`, bytes: out.bytes, note: `${out.w} × ${out.h} px.`, back: "Keep editing", again: () => { screen("work"); lay(); }, fresh: async () => { if (changed() && !await discard(it.name)) return; f.reset(); screen("start"); }, saved: () => { dirty = false; } })); screen("end");
   }
-  let last = 0; const sized = () => { if (it && !work.hidden && fit && room.clientWidth && room.clientWidth !== last) { last = room.clientWidth; lay(); } }; if (typeof ResizeObserver !== "undefined") new ResizeObserver(sized).observe(room);
+  let last = ""; const sized = () => { const now0 = room.clientWidth + "x" + room.clientHeight; if (it && !work.hidden && fit && room.clientWidth && now0 !== last) { last = now0; lay(); } }; if (typeof ResizeObserver !== "undefined") new ResizeObserver(sized).observe(room);
   marks(); screen("start");
-  return { el, take, shown: sized };
+  return { el, take, drop: drop2, shown: sized, dirty: changed };
 }
