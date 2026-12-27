@@ -43,15 +43,14 @@ fs.writeFileSync(path.join(outDir, "web", "index.html"), fill({ CSS: css, APP: '
 // 2) the public website for Vercel: no Claude tools, plus icons, licences and its own source code
 const site = path.join(outDir, "vercel"), extra = path.join(root, "vercel"), { zipSync } = createRequire(nm + "/")("fflate");
 fs.rmSync(site, { recursive: true, force: true }); fs.cpSync(path.join(outDir, "web"), site, { recursive: true });
-for (const f of ["vercel.json", "favicon.png", "apple-touch-icon.png", "licenses.txt", "CARA-DEPLOY.md"]) fs.copyFileSync(path.join(extra, f), path.join(site, f));
-fs.writeFileSync(path.join(site, ".vercelignore"), "CARA-DEPLOY.md\n");
+for (const f of ["favicon.png", "apple-touch-icon.png", "licenses.txt"]) fs.copyFileSync(path.join(extra, f), path.join(site, f));
 const page = fill({ CSS: css, APP: '<script src="app.js"></script>', DATA: sizes, HERO: "art/hero.webp", HEROMOB: "art/hero-phone.webp", FOOT: 'Your files are handled on this device and aren\'t uploaded. Paperwork is free software: <a href="source.zip" download>source code</a>, <a href="licenses.txt">licences</a>.' });
 const metaNew = '<meta name="description" content="Edit, merge, split, compress, sign and convert PDFs and images. Everything runs in your browser and your files aren\'t uploaded.">\n<link rel="icon" type="image/png" href="favicon.png">\n<link rel="apple-touch-icon" href="apple-touch-icon.png">';
 const swapped = page.replace(/<meta name="claude:search"[^>]*>/, () => metaNew); if (swapped === page) throw new Error("index.html changed: no claude:search line");
 fs.writeFileSync(path.join(site, "index.html"), swapped);
 const tree = {}, put = (dir, at, ok = () => true) => { for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => (x.name < y.name ? -1 : 1))) { if (e.name.startsWith(".") || e.name === "__pycache__") continue; const p = path.join(dir, e.name); if (e.isDirectory()) put(p, `${at}/${e.name}`, ok); else if (ok(e.name)) tree[`paperwork-source/${at}/${e.name}`] = [read(p), { mtime: new Date(2026, 11, 26) }]; } };
 put(path.join(root, "src"), "src"); put(path.join(root, "tools"), "tools"); put(extra, "vercel"); put(path.join(root, "models"), "models"); put(artDir, "art"); put(fontDir, "fonts", (f) => f.endsWith(".ttf"));
-tree["paperwork-source/package.json"] = [read(path.join(root, "package.json")), { mtime: new Date(2026, 11, 26) }]; tree["paperwork-source/README.md"] = [read(path.join(extra, "SOURCE.md")), { mtime: new Date(2026, 11, 26) }];
+for (const f of ["package.json", "README.md", "vercel.json"]) tree[`paperwork-source/${f}`] = [read(path.join(root, f)), { mtime: new Date(2026, 11, 26) }];
 fs.writeFileSync(path.join(site, "source.zip"), zipSync(tree, { level: 9 }));
 // 3) one offline file; the turning pictures are kept too
 const inline = Object.entries(files).map(([k, v]) => `<script type="text/plain" data-file="${k}">${gzipSync(v, { level: 9 }).toString("base64")}</script>`).join("\n");
