@@ -49,7 +49,7 @@ const metaNew = '<meta name="description" content="Edit, merge, split, compress,
 const swapped = page.replace(/<meta name="claude:search"[^>]*>/, () => metaNew); if (swapped === page) throw new Error("index.html changed: no claude:search line");
 fs.writeFileSync(path.join(site, "index.html"), swapped);
 const tree = {}, put = (dir, at, ok = () => true) => { for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => (x.name < y.name ? -1 : 1))) { if (e.name.startsWith(".") || e.name === "__pycache__") continue; const p = path.join(dir, e.name); if (e.isDirectory()) put(p, `${at}/${e.name}`, ok); else if (ok(e.name)) tree[`paperwork-source/${at}/${e.name}`] = [read(p), { mtime: new Date(2026, 11, 26) }]; } };
-put(path.join(root, "src"), "src"); put(path.join(root, "tools"), "tools"); put(extra, "vercel"); put(path.join(root, "models"), "models"); put(artDir, "art"); put(fontDir, "fonts", (f) => f.endsWith(".ttf"));
+put(path.join(root, "src"), "src"); put(path.join(root, "tools"), "tools"); put(path.join(root, "test"), "test"); put(extra, "vercel"); put(path.join(root, "models"), "models"); put(artDir, "art"); put(fontDir, "fonts", (f) => f.endsWith(".ttf"));
 for (const f of ["package.json", "README.md", "vercel.json"]) tree[`paperwork-source/${f}`] = [read(path.join(root, f)), { mtime: new Date(2026, 11, 26) }];
 fs.writeFileSync(path.join(site, "source.zip"), zipSync(tree, { level: 9 }));
 // 3) one offline file; the turning pictures are kept too

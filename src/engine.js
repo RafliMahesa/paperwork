@@ -457,8 +457,10 @@ function runOp(r, op) {
   return op.kind === "teks" ? replaceText(r, op.page, op.line, op.old, op.text) : eraseArea(r, op.page, op.box);
 }
 function eraseArea(r, page, box) {
-  const b = r.doc.loadPage(page).getBounds();
+  const pg = r.doc.loadPage(page), b = pg.getBounds();
   const [x0, y0, x1, y1] = [box[0] + b[0], box[1] + b[1], box[2] + b[0], box[3] + b[1]];
+  // A form answer under the box would survive as a field, so it becomes page content first.
+  if ([...pg.getWidgets(), ...pg.getAnnotations()].some((w) => { const q = w.getBounds(); return q[0] < x1 && q[2] > x0 && q[1] < y1 && q[3] > y0; })) r.doc.bake(true, true);
   redact(r.doc, page, [[x0, y0, x1, y0, x0, y1, x1, y1]], 2, 1);
 }
 

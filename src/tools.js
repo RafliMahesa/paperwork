@@ -30,6 +30,8 @@ export function moreTools({ api, docs, rec, copyOf, openPdf, save, Painter, shap
   const measure = (t, key) => { const k = key + "\0" + t; let w = memo.get(k); if (w === undefined) { w = shape(t, key).width; if (memo.size > 60000) memo.clear(); memo.set(k, w); } return w; };
   const L = makeLayout(measure), S = makeStructure({ pageLines, mupdf });
   const allPages = (id) => Array.from({ length: rec(id).doc.countPages() }, (_, i) => i);
+  // Form answers and comments sit on top of the page. Made part of it first, they can be searched and really removed.
+  const flat = (id) => { const d = copyOf(id); d.bake(true, true); return d; };
 
   /* ---------- drawing ops -> pages ---------- */
   function geometry(o) {
@@ -225,8 +227,20 @@ export function moreTools({ api, docs, rec, copyOf, openPdf, save, Painter, shap
       return { bytes: b, pages: c - bad.length, lost: bad, repaired: was || d.wasRepaired() };
     },
     crop({ id, boxes }) { const d = copyOf(id); for (const p of Object.keys(boxes)) cropTo(d, +p, boxes[p]); return { bytes: save(d) }; },
-    find({ id, text }) { const d = rec(id).doc, out = {}; let c = 0; for (const i of allPages(id)) { const o = d.loadPage(i).getBounds(), hits = d.loadPage(i).search(text, ""); if (!hits.length) continue; out[i] = hits.map((h) => h.map((q) => { const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]], y0 = Math.min(...ys), y1 = Math.max(...ys), t = (y1 - y0) * 0.12; return [Math.min(...xs) - o[0], y0 + t - o[1], Math.max(...xs) - o[0], y1 - t - o[1]]; })).flat(); c += hits.length; } return { hits: out, count: c }; },
-    redact({ id, boxes }) { const d = copyOf(id); for (const p of Object.keys(boxes)) { const i = +p, o = d.loadPage(i).getBounds(), bs = boxes[p]; if (!bs.length) continue; redact(d, i, bs.map((b) => [b[0] + o[0], b[1] + o[1], b[2] + o[0], b[1] + o[1], b[0] + o[0], b[3] + o[1], b[2] + o[0], b[3] + o[1]]), 2, 1); const pt = new Painter(d, i); for (const b of bs) pt.shape({ fill: "#000000", path: toPdf(pathOf({ t: "rect", x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] })) }); pt.finish(); } try { d.getTrailer().get("Info").delete("Title"); } catch { /* no info */ } return { bytes: save(d) }; },
+    find({ id, text }) {
+      const d = flat(id), out = {}; let c = 0;
+      for (const i of allPages(id)) {
+        const o = d.loadPage(i).getBounds(), hits = d.loadPage(i).search(text, ""); if (!hits.length) continue; c += hits.length;
+        out[i] = hits.flat().map((q) => {
+          const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]], x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+          // Trimmed above and below the letters to spare the next lines. On a turned page that is left and right.
+          const up = Math.abs(q[3] - q[1]) > Math.abs(q[2] - q[0]), a = up ? (x1 - x0) * 0.12 : 0, b = up ? 0 : (y1 - y0) * 0.12;
+          return [x0 + a - o[0], y0 + b - o[1], x1 - a - o[0], y1 - b - o[1]];
+        });
+      }
+      return { hits: out, count: c };
+    },
+    redact({ id, boxes }) { const d = flat(id); for (const p of Object.keys(boxes)) { const i = +p, o = d.loadPage(i).getBounds(), bs = boxes[p]; if (!bs.length) continue; redact(d, i, bs.map((b) => [b[0] + o[0], b[1] + o[1], b[2] + o[0], b[1] + o[1], b[0] + o[0], b[3] + o[1], b[2] + o[0], b[3] + o[1]]), 2, 1); const pt = new Painter(d, i); for (const b of bs) pt.shape({ fill: "#000000", path: toPdf(pathOf({ t: "rect", x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] })) }); pt.finish(); } const t = d.getTrailer(); t.delete("Info"); t.get("Root").delete("Metadata"); return { bytes: save(d), fields: api.countFields({ id }) }; },
 
     /* forms */
     fields({ id, page }) { const p = rec(id).doc.loadPage(page), o = p.getBounds(); return p.getWidgets().map((w, i) => { const b = w.getBounds(), t = TYPE[w.getFieldType()] || "other"; let on = false; if (t === "check" || t === "radio") { const v = w.getObject().get("AS"); on = v.isName() && v.asName() !== "Off"; } return { i, type: t, name: w.getLabel?.() || w.getName?.() || "", value: t === "check" || t === "radio" ? on : w.getValue(), options: t === "choice" ? w.getOptions() : undefined, multi: t === "text" && w.isMultiline(), max: t === "text" ? w.getMaxLen() : 0, ro: w.isReadOnly(), box: [b[0] - o[0], b[1] - o[1], b[2] - o[0], b[3] - o[1]] }; }); },
@@ -253,7 +267,7 @@ export function moreTools({ api, docs, rec, copyOf, openPdf, save, Painter, shap
     },
 
     /* compare */
-    compare({ a, b }) { const A = allPages(a).flatMap((i) => words(rec(a).doc, i)), B = allPages(b).flatMap((i) => words(rec(b).doc, i)), r = diff(A.map((w) => w.t), B.map((w) => w.t)); const pick = (ws, ix) => { const o = {}; for (const i of ix) (o[ws[i].p] ??= []).push(ws[i].b); return o; }; const seq = []; { let i = 0, j = 0, x = 0, y = 0; while (x < r.del.length || y < r.ins.length) { const g = { was: [], now: [] }; const di = r.del[x] ?? 1e9, ii = r.ins[y] ?? 1e9; if (di - i <= ii - j) { j += di - i; i = di; } else { i += ii - j; j = ii; } g.pa = A[Math.min(i, A.length - 1)]?.p ?? 0; g.pb = B[Math.min(j, B.length - 1)]?.p ?? 0; while (r.del[x] === i) { g.was.push(A[i].t); i++; x++; } while (r.ins[y] === j) { g.now.push(B[j].t); j++; y++; } seq.push(g); } } return { gone: pick(A, r.del), added: pick(B, r.ins), changes: seq.map((g) => ({ was: g.was.join(" "), now: g.now.join(" "), pa: g.pa, pb: g.pb })), wordsA: A.length, wordsB: B.length }; },
+    compare({ a, b }) { const da = flat(a), db = flat(b), A = allPages(a).flatMap((i) => words(da, i)), B = allPages(b).flatMap((i) => words(db, i)), r = diff(A.map((w) => w.t), B.map((w) => w.t)); const pick = (ws, ix) => { const o = {}; for (const i of ix) (o[ws[i].p] ??= []).push(ws[i].b); return o; }; const seq = []; { let i = 0, j = 0, x = 0, y = 0; while (x < r.del.length || y < r.ins.length) { const g = { was: [], now: [] }; const di = r.del[x] ?? 1e9, ii = r.ins[y] ?? 1e9; if (di - i <= ii - j) { j += di - i; i = di; } else { i += ii - j; j = ii; } g.pa = A[Math.min(i, A.length - 1)]?.p ?? 0; g.pb = B[Math.min(j, B.length - 1)]?.p ?? 0; while (r.del[x] === i) { g.was.push(A[i].t); i++; x++; } while (r.ins[y] === j) { g.now.push(B[j].t); j++; y++; } seq.push(g); } } return { gone: pick(A, r.del), added: pick(B, r.ins), changes: seq.map((g) => ({ was: g.was.join(" "), now: g.now.join(" "), pa: g.pa, pb: g.pb })), wordsA: A.length, wordsB: B.length }; },
 
     /* scans and OCR */
     pagePng({ id, page, dpi = 220 }) { const p = rec(id).doc.loadPage(page), b = p.getBounds(), s = Math.min(dpi / 72, 5200 / Math.max(b[2] - b[0], b[3] - b[1])), pm = p.toPixmap(Matrix.scale(s, s), GRAY, false, true), r = { bytes: pm.asPNG().slice(), scale: s }; pm.destroy(); return r; },

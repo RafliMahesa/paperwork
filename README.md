@@ -6,6 +6,7 @@ Build it with Node 20 or newer:
 
     npm install
     npm run build
+    npm test
 
 - `out/vercel/` is the website, ready to deploy.
 - `out/paperwork.html` is the same app as one offline file.
