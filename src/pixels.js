@@ -63,6 +63,30 @@ export function straighten(im, deg) {        // small tilt; zooms in just enough
   return o;
 }
 
+/* ---------- finding a sheet of paper ---------- */
+
+// Corners of the sheet in shares of the photo, clockwise from top left, or null when it isn't clearly there.
+export function paperCorners(im) {
+  const g = fitIn(im, 320), { w, h, data: d } = g, n = w * h, v = new Uint8Array(n), hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) hist[v[i] = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2])]++;        // paper is bright in every colour, wood isn't
+  let sum = 0, low = 0, lowN = 0, best = 0, cut = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  for (let i = 0; i < 255; i++) { lowN += hist[i]; low += i * hist[i]; if (!lowN || lowN === n) continue; const m = low / lowN - (sum - low) / (n - lowN), q = lowN * (n - lowN) * m * m; if (q > best) { best = q; cut = i; } }
+  const seen = new Uint8Array(n), todo = new Int32Array(n); let sheet = null;
+  for (let s = 0; s < n; s++) {
+    if (seen[s] || v[s] <= cut) continue; let a = 0, z = 1; todo[0] = s; seen[s] = 1; const c = [[1e9], [-1e9], [-1e9], [1e9]];
+    while (a < z) {
+      const i = todo[a++], x = i % w, y = (i / w) | 0; if (x + y < c[0][0]) c[0] = [x + y, x, y]; if (x - y > c[1][0]) c[1] = [x - y, x, y]; if (x + y > c[2][0]) c[2] = [x + y, x, y]; if (x - y < c[3][0]) c[3] = [x - y, x, y];
+      for (const [q, ok] of [[i - 1, x > 0], [i + 1, x < w - 1], [i - w, y > 0], [i + w, y < h - 1]]) if (ok && !seen[q] && v[q] > cut) { seen[q] = 1; todo[z++] = q; }
+    }
+    if (!sheet || z > sheet.size) sheet = { size: z, c: c.map((q) => [q[1], q[2]]), px: todo.slice(0, z) };
+  }
+  if (!sheet) return null;
+  const c = sheet.c, area = Math.abs(c.reduce((t, p, i) => { const q = c[(i + 1) % 4]; return t + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+  const out = sheet.px.reduce((t, i) => t + (c.some(([ax, ay], k) => { const [bx, by] = c[(k + 1) % 4], l = Math.hypot(bx - ax, by - ay) || 1; return ((bx - ax) * (((i / w) | 0) - ay) - (by - ay) * (i % w - ax)) / l < -2.5; }) ? 1 : 0), 0);
+  if (area < n * 0.12 || area > n * 0.94 || out > sheet.size * 0.03 || sheet.size < area * 0.6) return null;
+  return c.map(([x, y]) => [x / (w - 1), y / (h - 1)]);
+}
+
 /* ---------- blur and mosaic ---------- */
 
 function boxPass(s, d, w, h, r, ch) {        // one direction, then transposed by the caller
